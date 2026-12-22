@@ -341,3 +341,22 @@ Improve-Requirements-Reviews beurteilen jeweils ausschließlich die ihnen
 übergebenen PDF-Ausgabeseiten. Eine gültige Batch-Freigabe ist niemals eine
 Freigabe nicht betrachteter Seiten; erst die geprüfte Aggregation aller
 Batches bewertet das Gesamtdokument.
+
+### Konformität von physikalischen Einheiten (ab 0.9.9)
+
+Bei ausgewählter `number_with_unit`-Regel und `mode: improve` prüft eine
+kleine, vom eigentlichen Dokument getrennte ConTeXt-Kompilierung die
+kanonischen Schreibweisen im aktuellen Hosted-LMTX. Das PDF wird unabhängig
+auf das Mikropräfix und den Zahlen-Einheiten-Abstand geprüft (mit PyMuPDF,
+oder als Fallback `pdftotext`). Eine gelungene Kompilierung allein ist kein
+Konformitätsnachweis. Die Probe meldet `passed`, `failed` oder `unavailable`.
+Ohne positive Evidenz werden neu erzeugte, von der Probe abhängige Schreibweisen
+nicht automatisch als geschützt akzeptiert. Andere Regeln und lokale
+Create-Jobs bleiben davon unberührt.
+
+Beim unabhängigen Requirements-Review können eindeutig einer schlechten
+Quelländerung zuordenbare Regressionen zu einer Teilrettung führen. Der Agent
+sichert die vollständige abgelehnte Fassung, behält nur separat abgesicherte
+Änderungen und führt die gesamte Kompilierung und unabhängige Qualitätsprüfung
+für den reduzierten Kandidaten **erneut** durch. Der endgültige Bericht
+beschreibt nur aktive Probleme des zuletzt geschützten Ergebnisses.

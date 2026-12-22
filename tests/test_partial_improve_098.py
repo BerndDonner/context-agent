@@ -27,10 +27,13 @@ def test_87_real_edits_are_partially_accepted_without_authorizing_ocr():
     candidate = (FIXTURES / 'messtechnik_097_candidate.tex').read_text()
     original = (Path(__file__).parents[1] / 'examples/ca-messtechnik-improve/input/main.tex').read_text()
     problems = improvement_guard(original, candidate)
-    assert len(problems) == 1 and 'ambiguous:1,6' in problems[0]
+    assert len(problems) == 2 and 'ambiguous:1,6' in problems[0]
+    assert 'microvolt' in problems[1]
     partial = isolate_safe_changes(original, accepted, candidate)
-    assert partial.included_regions == 70
-    assert partial.excluded_regions == 1
+    # The 0.9.9 real-LMTX probe also rejects text-mode microvolt: it renders
+    # as 100V (without the micro prefix) despite successful compilation.
+    assert partial.included_regions == 69
+    assert partial.excluded_regions == 2
     assert improvement_guard(original, partial.source) == []
     assert r'1,\ 6\ \%' in partial.source
     assert r'2\unit{kiloohm}' in partial.source

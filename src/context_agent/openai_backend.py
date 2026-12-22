@@ -687,6 +687,26 @@ class OpenAIHostedSession:
                          {'response_ids': [r for t in turns for r in t.raw.get('response_ids', [])]},
                          usage, sum(t.api_calls for t in turns))
 
+    def run_unit_probe(self, *, max_api_calls: int) -> tuple[dict[str, Any], AgentTurn]:
+        """Real LMTX probe in the same Hosted environment as the document."""
+        command = ['python3', '/mnt/data/work/runtime/probe-unit-rendering.py']
+        state, turn = self.run_managed_command(command, max_api_calls=max_api_calls)
+        output = state.get('stdout_tail', '')
+        prefix = 'CA-UNIT-PROBE-V1 '
+        lines = [line[len(prefix):] for line in output.splitlines()
+                 if line.startswith(prefix)] if isinstance(output, str) else []
+        if len(lines) != 1:
+            raise RemoteAgentError('unit-rendering probe returned no unique report')
+        try:
+            result = json.loads(lines[0])
+        except ValueError as exc:
+            raise RemoteAgentError('invalid unit-rendering probe report') from exc
+        if not isinstance(result, dict) or result.get('status') not in ('passed','failed','unavailable'):
+            raise RemoteAgentError('invalid unit-rendering probe status')
+        self._event('unit_render_probe_complete', phase='unit-conformance',
+                    probe_status=result['status'])
+        return result, turn
+
     def run_dollar_lint(self, *, max_api_calls: int) -> tuple[dict[str, Any], AgentTurn]:
         """Use the general managed executor, never a container file-list poll."""
         nonce = uuid.uuid4().hex

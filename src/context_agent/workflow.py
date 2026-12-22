@@ -22,6 +22,8 @@ from context_agent.include_sync import IncludeTransaction, read_include_snapshot
 from context_agent.improvement import (improvement_guard, improvement_diff,
                                        isolate_safe_changes, guarded_source_replacement)
 from context_agent.rejected import preserve_rejected
+from context_agent.review_salvage import isolate_review_safe_changes
+from context_agent.unit_conformance import pdf_page_digests, purely_canonical_source_delta
 from context_agent.models import (
     AgentTurn,
     ContentPolicy,
@@ -161,6 +163,10 @@ def run_job(
         source_uncertainties = list(dict.fromkeys(
             source_uncertainties + inherited_scan_uncertainties(original_job.source_path)))
     phase_state = 'started'
+    # Only reports tied to the last independently accepted PDF can be reused.
+    accepted_page_reviews: dict[tuple[int, int], tuple[str, ...]] = {}
+    requirements_salvage_attempts = 0
+    unit_probe_checks: dict[str, bool] | None = None
     baseline_requirement_findings: set[str] | None = (
         set(stored['baseline_requirements']) if stored and
         stored.get('baseline_requirements') is not None else None)
@@ -254,6 +260,18 @@ def run_job(
                      rejected_candidate_saved=bool(rejected_dir))
 
     def finish(state: ArtifactState) -> RunReport:
+        # Rejected-candidate defects belong to history, never to the final
+        # accepted document's active findings/uncertainties.
+        if job.source_path is not None and state.main_tex is not None and state.include_snapshot is not None:
+            final_sha = _source_digest(state)
+            if report.requirements_checks and report.requirements_checks[-1].get('source_sha256') != final_sha:
+                report.content_findings = []
+                report.content_uncertainties = list(source_uncertainties)
+                report.quality_journal.append({
+                    'event': 'rejected_requirements_not_current',
+                    'final_source_sha256': final_sha,
+                    'active_findings_reset': True,
+                })
         if job.source_path is not None and state.main_tex is not None:
             # Diff is durable diagnostic evidence, not permission to alter content.
             (job.result_dir / 'changes.diff').write_text(
@@ -425,6 +443,51 @@ def run_job(
                     _save_validated(job.result_dir, baseline_snapshot, report)
                 report.quality_journal.append({'event': 'baseline_compiled',
                                                'source_sha256': _source_digest(state)})
+            # One real ConTeXt probe in the same Hosted LMTX environment.
+            # If a particular spelling is unverified, preserve the previous
+            # accepted rendering rather than inferring support from compilation.
+            if original_tex is not None and 'number_with_unit' in selected and hasattr(session, 'run_unit_probe'):
+                try:
+                    if not _may_turn(report, job):
+                        raise ContextAgentError('no budget for unit rendering probe')
+                    probe, turn = session.run_unit_probe(
+                        max_api_calls=job.config.limits.max_agent_turns-report.agent_turns)
+                    report.agent_turns += turn.api_calls
+                    report.response_ids.extend(turn.raw.get('response_ids', [turn.response_id]))
+                    report.add_usage(turn.usage, phase='quality-unit-conformance', raw=turn.raw)
+                    append_transcript(transcript_path, turn_number=report.agent_turns,
+                                      phase='quality-unit-conformance', turn=turn)
+                    if probe.get('status') == 'passed' and isinstance(probe.get('checks'), dict):
+                        unit_probe_checks = {key: value is True for key, value in
+                                             probe['checks'].items()}
+                    else:
+                        unit_probe_checks = {}
+                    report.quality_journal.append({
+                        'event': 'unit_render_probe',
+                        'status': probe.get('status', 'unavailable'),
+                        'checks': unit_probe_checks,
+                    })
+                except Exception as exc:
+                    unit_probe_checks = {}
+                    record_event(job.result_dir / 'execution-events.jsonl',
+                                 'unit_probe_unavailable', phase='unit-conformance',
+                                 exception_type=type(exc).__name__)
+                    report.quality_journal.append({
+                        'event': 'unit_render_probe', 'status': 'unavailable'})
+
+            def source_guard(source: str) -> list[str]:
+                assert original_tex is not None
+                results = improvement_guard(original_tex, source,
+                    approved_resolutions=[x.model_dump() for x in
+                                          job.config.review.reference_resolutions])
+                if unit_probe_checks is not None:
+                    # Only NEW uses require proof; unchanged older source is not
+                    # altered merely because a unit probe is unavailable.
+                    from context_agent.unit_conformance import unverified_probe_units
+                    results.extend(unverified_probe_units(original_tex, source,
+                                                           unit_probe_checks))
+                return results
+
             quality_repairs = 0
             content_repairs = 0
             visual_repairs = 0
@@ -450,10 +513,7 @@ def run_job(
                 report.content_uncertainties = list(source_uncertainties) if original_tex is not None else []
                 if original_tex is not None:
                     assert state.main_tex is not None
-                    guard = improvement_guard(
-                        original_tex, state.main_tex.read_text(encoding='utf-8'),
-                        approved_resolutions=[item.model_dump() for item in
-                                              job.config.review.reference_resolutions])
+                    guard = source_guard(state.main_tex.read_text(encoding='utf-8'))
                     if guard:
                         # Keep the complete rejected generator candidate as evidence.
                         # Independently usable lines may still be retained, but are
@@ -480,7 +540,8 @@ def run_job(
                                     (accepted_snapshot / 'main.tex').read_text(encoding='utf-8'),
                                     state.main_tex.read_text(encoding='utf-8'),
                                     approved_resolutions=[item.model_dump() for item in
-                                        job.config.review.reference_resolutions])
+                                        job.config.review.reference_resolutions],
+                                    validate_source=source_guard)
                         if (partial is not None and partial.included_regions > 0 and
                                 partial.excluded_regions > 0):
                             candidate_text = state.main_tex.read_text(encoding='utf-8')
@@ -503,9 +564,7 @@ def run_job(
                                 state = _sync_state(session, job.result_dir)
                                 if (_missing_artifacts(state) or
                                         state.main_tex.read_text(encoding='utf-8') != partial.source or
-                                        improvement_guard(original_tex, partial.source,
-                                            approved_resolutions=[item.model_dump() for item in
-                                                job.config.review.reference_resolutions])):
+                                        source_guard(partial.source)):
                                     raise ContextAgentError('partial candidate failed source/compile validation')
                             except Exception as exc:
                                 record_event(job.result_dir / 'execution-events.jsonl',
@@ -546,6 +605,9 @@ def run_job(
                         all_findings = []
                         all_uncertainties = []
                         new_regressions: list[QualityFinding] = []
+                        regression_evidence: list[dict[str, str]] = []
+                        current_page_digests = pdf_page_digests(state.main_pdf)
+                        candidate_passed_batches: dict[tuple[int, int], tuple[str, ...]] = {}
                         assert state.main_pdf is not None and state.context_log is not None
                         assert state.include_snapshot is not None
                         evidence = verified_evidence(
@@ -556,6 +618,31 @@ def run_job(
                         invalid_review = False
                         for offset in range(0, len(pages), job.config.review.pages_per_batch):
                             batch = pages[offset:offset + job.config.review.pages_per_batch]
+                            key = (offset + 1, offset + len(batch))
+                            fingerprints = current_page_digests[offset:offset+len(batch)]
+                            # A raster match alone cannot rule out invisible
+                            # TeX changes. Only reuse for an independently
+                            # reviewed earlier page AND a provably canonical
+                            # source-only transformation.
+                            accepted_tex_for_cache = last_validated / 'main.tex'
+                            canonical_delta = (accepted_tex_for_cache.is_file() and
+                                purely_canonical_source_delta(
+                                    accepted_tex_for_cache.read_text(encoding='utf-8'),
+                                    state.main_tex.read_text(encoding='utf-8')))
+                            if (original_tex is not None and canonical_delta and
+                                    accepted_page_reviews.get(key) == fingerprints):
+                                report.review_history.append({
+                                    'phase': 'requirements-batch', 'batch': list(key),
+                                    'status': 'reused_verified_unchanged_pages',
+                                    'finding_count': 0, 'regression_count': 0,
+                                    'uncertainty_count': 0,
+                                })
+                                record_event(job.result_dir / 'execution-events.jsonl',
+                                             'requirements_batch_reused',
+                                             phase='review-requirements',
+                                             batch_start_page=key[0], batch_end_page=key[1])
+                                candidate_passed_batches[key] = fingerprints
+                                continue
                             prompt = requirements_prompt(job, state.main_tex, pages=len(pages),
                                                          evidence=evidence,
                                                          batch_start=offset+1,
@@ -585,6 +672,16 @@ def run_job(
                                     result, original_tex, state.main_tex.read_text(encoding='utf-8'))
                                 new_regressions.extend(regressions)
                                 all_uncertainties.extend(unverified)
+                                # Only exact, independently attributable excerpts
+                                # may select edits for rejection. Never trust an
+                                # unanchored LLM location.
+                                for entry in result.regressions:
+                                    single = type(result)(result.status, (), (), (entry,))
+                                    verified, _ = verify_regressions(
+                                        single, original_tex,
+                                        state.main_tex.read_text(encoding='utf-8'))
+                                    if verified:
+                                        regression_evidence.append(entry)
                                 if result.findings and not result.regressions:
                                     all_uncertainties.append(
                                         'Improve-Audit meldet einen Mangel ohne belegte neue '
@@ -597,6 +694,8 @@ def run_job(
                             all_uncertainties.extend(result.uncertainties)
                             if result.status == 'uncertain' and not result.uncertainties:
                                 all_uncertainties.append('Requirements not verifiable with available evidence')
+                            if result.status == 'passed' and not result.findings and not result.regressions and not result.uncertainties:
+                                candidate_passed_batches[key] = fingerprints
                         report.content_findings = list(new_regressions if original_tex is not None
                                                        else all_findings)
                         report.content_uncertainties = list(all_uncertainties)
@@ -638,16 +737,72 @@ def run_job(
                     })
                     checkpoint('requirements-reviewed')
                     if original_tex is not None:
-                        # Evidence-anchored, changed regressions are independent
-                        # of the baseline reviewer's wording and page batching.
+                        # An independently verified regression may invalidate only
+                        # part of a candidate. Keep the full original as evidence,
+                        # and submit a smaller candidate to ALL gates again.
                         if report.content_findings:
+                            candidate_text = state.main_tex.read_text(encoding='utf-8')
                             log_rollback('verified new requirements regression',
                                          reason_code='requirements_regression',
                                          findings=[f.message for f in report.content_findings])
+                            can_salvage = (was_quality_repair and
+                                requirements_salvage_attempts < 2 and
+                                hasattr(session, 'apply_quality_edits') and
+                                last_validated.joinpath('main.tex').is_file() and
+                                _may_turn(report, job) and
+                                read_include_snapshot(state.include_snapshot) ==
+                                read_include_snapshot(last_validated / 'include-snapshot.tar.gz'))
+                            partial = (isolate_review_safe_changes(
+                                original_tex,
+                                (last_validated / 'main.tex').read_text(encoding='utf-8'),
+                                candidate_text, regression_evidence,
+                                approved_resolutions=[x.model_dump() for x in
+                                                      job.config.review.reference_resolutions])
+                                if can_salvage else None)
+                            if partial is not None and partial.included_regions > 0:
+                                requirements_salvage_attempts += 1
+                                record_event(job.result_dir / 'execution-events.jsonl',
+                                             'requirements_partial_candidate_prepared',
+                                             phase='review-requirements',
+                                             retained_region_count=partial.included_regions,
+                                             removed_region_count=partial.excluded_regions)
+                                try:
+                                    turn = session.apply_quality_edits(
+                                        guarded_source_replacement(candidate_text, partial.source),
+                                        max_api_calls=job.config.limits.max_agent_turns - report.agent_turns)
+                                    report.agent_turns += turn.api_calls
+                                    report.response_ids.extend(turn.raw.get('response_ids', [turn.response_id]))
+                                    report.add_usage(turn.usage, phase='requirements-partial-salvage', raw=turn.raw)
+                                    append_transcript(transcript_path, turn_number=report.agent_turns,
+                                                      phase='requirements-partial-salvage', turn=turn)
+                                    state = _sync_state(session, job.result_dir)
+                                    if (_missing_artifacts(state) or
+                                            state.main_tex.read_text(encoding='utf-8') != partial.source or
+                                            source_guard(partial.source)):
+                                        raise ContextAgentError('requirements salvage source or compile failed')
+                                    report.quality_journal.append({
+                                        'event': 'requirements_partial_candidate_compiled',
+                                        'included_regions': partial.included_regions,
+                                        'excluded_regions': partial.excluded_regions,
+                                        'validation': 'pending_independent_requirements_and_quality',
+                                    })
+                                    checkpoint('requirements-partial-candidate-unvalidated')
+                                    continue
+                                except Exception as exc:
+                                    record_event(job.result_dir / 'execution-events.jsonl',
+                                                 'requirements_partial_candidate_failed',
+                                                 phase='review-requirements',
+                                                 exception_type=type(exc).__name__)
                             _restore_validated(job.result_dir, last_validated)
                             state = _artifact_state(job.result_dir)
+                            report.content_findings = []
+                            report.content_uncertainties = list(source_uncertainties)
                             report.status = 'needs_review'
                             break
+                        # Cache ONLY after the complete candidate passes every
+                        # independent requirements batch. Never cache a rejected
+                        # candidate's successful fragments.
+                        accepted_page_reviews = candidate_passed_batches
                         report.quality_journal.append({'event':'improve_requirements_delta',
                             'new_regressions': [],
                             'uncertainties': list(report.content_uncertainties),

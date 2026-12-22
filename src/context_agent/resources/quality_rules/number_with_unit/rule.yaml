@@ -6,7 +6,8 @@ generation: Bevorzuge 10\unit{km/h}, \dn{5}\unit{Meter}, 30\unit{Degree}, \dn{12
   Promille und kombinierte Einheiten.
 refinement: Kanonische Schreibweisen bevorzugen (\unit{kOhm} für Kiloohm, \unit{Ohm}, \unit{mV}, \unit{Percent}, \unit{Degree}); Einheit und Zahlenwert erhalten, \^\circ sowie manuelles Prozent, \mathrm für Einheiten ersetzen; benötigtes
   \dn-Makro als technische Ressource verfügbar machen.
-verification: Erneuter ConTeXt-Satzlauf, Fachwert und Darstellung mit Originalauftrag abgleichen.
+verification: Erneuter ConTeXt-Satzlauf, Fachwert und Darstellung mit Originalauftrag abgleichen. Für Mikrovolt und Zeiteinheiten die tatsächlichen PDF-Glyphen und den Abstand prüfen; eine fehlerfreie Kompilierung allein genügt nicht.
+render_policy: Physikalische Werte in laufendem Text mit \m{...} in den Mathematikmodus setzen, wenn \unit im Textmodus Präfixe oder Einheitenabstände verliert. Nachgewiesen für \m{100\unit{microvolt}} und \m{90\unit{Minute}}. Ungültig sind textmodus-\unit{microvolt} (Mikropräfix fehlt), neue \unit{uV}, neue \unit{min} und \unit{Minute} direkt nach Zahl ohne Trennabstand. Bereits bestehende Stellen nur bei explizit ausgewählter Regel bearbeiten; unsichere Stellen schützen.
 resources:
 - provider: semantic_numbers
   path: digits.tex

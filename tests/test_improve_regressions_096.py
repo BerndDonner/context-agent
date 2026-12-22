@@ -22,14 +22,19 @@ def test_all_89_recorded_edits_except_unapproved_ambiguity():
     old = (FIXTURES / 'messtechnik_095_before.tex').read_text()
     new = (FIXTURES / 'messtechnik_095_candidate.tex').read_text()
     problems = improvement_guard(old, new)
-    assert len(problems) == 1
+    # Since 0.9.9, also reject the two 90\unit{min} renderings that
+    # the 0.9.8 independent PDF reviewer proved to lose visual spacing.
+    assert len(problems) == 4
     assert 'ambiguous:1,6' in problems[0]
+    assert sum("'min'" in problem for problem in problems) == 2
+    assert any('microvolt' in problem for problem in problems)
     assert 'microvolt' in str(edits['180'])
     assert len(_changed_regions(old, new)) > 50
 
     approved = [{'before': r'1,\ 6\ \%', 'after': r'\dn{1.6}\unit{Percent}',
                  'source_line': 195, 'reference': 'input/original.pdf', 'page': 2}]
-    assert improvement_guard(old, new, approved_resolutions=approved) == []
+    # A scan-resolution approval does not authorize unsafe unit renderings.
+    assert len(improvement_guard(old, new, approved_resolutions=approved)) == 3
     # An approval for a different source line cannot authorize the conversion.
     assert improvement_guard(old, new, approved_resolutions=[{**approved[0], 'source_line': 192}])
 

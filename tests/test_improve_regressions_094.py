@@ -45,7 +45,7 @@ def test_wrong_units_values_and_signs_are_rejected(before: str, after: str) -> N
 def test_multiple_quantities_preserve_repetitions_and_ignore_identifiers():
     before = r'R2 = 200Ω; 200Ω, I1=0,152kΩ; 90 min'
     after = (r'R2 = 200\unit{Ohm}; 200\unit{Ohm}, '
-             r'I1=\dn{0.152}\unit{kOhm}; 90\unit{Minute}')
+             r'I1=\dn{0.152}\unit{kOhm}; 90\,\unit{Minute}')
     assert improvement_guard(before, after) == []
     assert improvement_guard(before, after.replace('200\\unit{Ohm}', '200\\unit{Volt}', 1))
 

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import hashlib
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher, unified_diff
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Callable
 import re
 
 _DN = re.compile(r'\\+dn\s*\{\s*([-+]?\d+(?:[.,]\d+)?)\s*\}')
@@ -155,6 +155,12 @@ def improvement_guard(original: str, updated: str, *,
         if previous != current:
             problems.append(f'Changed region {index}: protected quantities differ: '
                             f'before={previous!r}; after={current!r}')
+    # Actual LMTX 0.9.8 failure: \unit{uV} silently lost the micro prefix,
+    # and \unit{min} rendered 90min with no visual separation. Do not infer
+    # compatibility from syntactically valid ConTeXt, even when the quantity
+    # inventory is unchanged. These spellings are not canonical output.
+    from context_agent.unit_conformance import newly_unsafe_units
+    problems.extend(newly_unsafe_units(original, updated))
     return problems
 
 
@@ -174,6 +180,7 @@ class PartialCandidate:
 
 def isolate_safe_changes(original: str, accepted: str, candidate: str, *,
                          approved_resolutions: Sequence[Mapping[str, object]] | None = None,
+                         validate_source: Callable[[str], list[str]] | None = None,
                          ) -> PartialCandidate:
     """Select independent changed lines without silently authorizing ambiguities.
 
@@ -202,15 +209,19 @@ def isolate_safe_changes(original: str, accepted: str, candidate: str, *,
             lines[start:end] = replacement
         return ''.join(lines)
 
+    def check(value: str) -> list[str]:
+        if validate_source is not None:
+            return validate_source(value)
+        return improvement_guard(original, value,
+                                 approved_resolutions=approved_resolutions)
+
     selected: list[tuple[int, int, list[str]]] = []
     for choice in choices:
         proposal = assemble(selected + [choice])
-        if not improvement_guard(original, proposal,
-                                 approved_resolutions=approved_resolutions):
+        if not check(proposal):
             selected.append(choice)
     safe = assemble(selected)
-    assert not improvement_guard(original, safe,
-                                 approved_resolutions=approved_resolutions)
+    assert not check(safe)
     return PartialCandidate(safe, len(selected), len(choices) - len(selected))
 
 

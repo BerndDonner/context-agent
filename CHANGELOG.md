@@ -3,6 +3,18 @@
 Änderungen in umgekehrter Versionsreihenfolge. Die historischen Abschnitte
 sind inhaltlich unverändert übernommen; sie dokumentieren jeweils den damaligen Stand.
 
+## 0.9.9 – ConTeXt-Rendering und partielle Requirements-Rettung (23.10.2026)
+
+- Reale ConTeXt-LMTX-Proben mit isoliertem Testdokument statt Annahmen über \unit-Ausgabe. In dieser LMTX-Distribution verliert `100\unit{microvolt}` im Textmodus das Mikropräfix; `90\unit{Minute}` wird ohne Abstand gesetzt. Die geprüften Varianten `\m{100\unit{microvolt}}` und `\m{90\unit{Minute}}` werden korrekt gerendert. Fehlende/negative Proben werden nicht als bestanden gewertet.
+- Unit-Probe als optionaler Hosted-Check in `number_with_unit`/`improve`: Ergebnisse fließen als Eingabeschutz in das numerische Regression Gate. Gefährliche neu eingeführte Schreibweisen werden beim Guard zurückgewiesen, auch wenn Zahlenwerte syntaktisch unverändert sind. Bestehende Quellen werden nicht stillschweigend neu geschrieben.
+- Nach source-verifizierter Requirements-Regression können unabhängige gute Änderungen aus dem verworfenen Kandidaten isoliert werden. Unklare und mehrdeutige Review-Evidenz führt weiterhin zum vollständigen Rollback; jeder reduzierte Kandidat wird erneut kompiliert und unabhängig geprüft. Höchstens zwei Rettungsversuche.
+- Abschlussbericht und `uncertainties.md` trennen aktive Endstandbefunde von Problemen verworfener Kandidaten; Letztere bleiben in `rejected/` und im Journal sichtbar.
+- PDF-Batch-Wiederverwendung nur bei pixelidentischem, zuvor unabhängig akzeptiertem Ausgabebereich **und** streng nachgewiesener, rein kanonischer Quelltexttransformation. Sonst bleibt die volle Prüfung erhalten. Keine pauschale Übertragung eines Batch-Passes auf andere Seiten.
+- Neue End-to-End-Faketests, ConTeXt-Rendering-Test und Regressionstests für Microvolt, Minutendarstellung, Review-Teilrettung sowie vorsichtige Batch-Wiederverwendung.
+- Echter Hosted-End-to-End-Test von 0.9.9 steht aus.
+
+---
+
 ## 0.9.8 – Kanonische Einheiten und partielle Improve-Kandidaten (22.10.2026)
 
 - Die numerische Normalisierung behandelt auch `\unit{kiloohm}` als
