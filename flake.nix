@@ -18,15 +18,40 @@
         ];
       };
 
-      openaiLatest = pkgs.python3Packages.openai.overridePythonAttrs (_old: rec {
+      # This project pins the SDK major/minor in pyproject.toml.
+      # Do not inherit the build hooks or dependencies of nixpkgs' newer SDK.
+      openaiPinned = pkgs.python3Packages.buildPythonPackage (finalAttrs: {
+        pname = "openai";
         version = "2.47.0";
+        pyproject = true;
 
         src = pkgs.fetchPypi {
-          pname = "openai";
-          inherit version;
+          inherit (finalAttrs) pname version;
           hash = "sha256-TiBVSKzUME8jW4YgImmRLlW8iCcLFdKgUforU7kDQ6Y=";
         };
 
+        postPatch = ''
+          substituteInPlace pyproject.toml --replace-fail "hatchling==1.26.3" "hatchling"
+        '';
+
+        build-system = with pkgs.python3Packages; [
+          hatchling
+          hatch-fancy-pypi-readme
+        ];
+
+        dependencies = with pkgs.python3Packages; [
+          httpx
+          pydantic
+          typing-extensions
+          anyio
+          distro
+          sniffio
+          tqdm
+          jiter
+        ];
+
+        # Keep the existing SDK import check; the project's own offline
+        # integration tests run through its smoke-test app.
         doCheck = false;
         pythonImportsCheck = [ "openai" ];
       });
@@ -56,7 +81,7 @@
           # Laufzeitabhängigkeiten von context-agent
           ps.pyyaml
           ps.pydantic
-          openaiLatest
+          openaiPinned
           ps.pymupdf
 
           # Python-Entwicklungswerkzeuge
