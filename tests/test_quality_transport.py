@@ -3,9 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -82,33 +79,42 @@ def test_invalid_upload_confirmation_stops_before_running_anything(tmp_path, job
         session.apply_quality_edits([], max_api_calls=10)
 
 
-def test_guarded_edits_real_script_with_large_file_and_bad_hash():
-    with tempfile.TemporaryDirectory(dir='/mnt/data') as work:
-        root = Path(work)
-        target = root / 'main.tex'
-        original = '1{,}5\n' * 40
-        target.write_text(original)
-        edits = _edits(40, original)
-        content = json.dumps(edits).encode()
-        payload = root / 'quality-edits.json'
-        payload.write_bytes(content)
-        checksum = hashlib.sha256(content).hexdigest()
-        wrong = subprocess.run([sys.executable, str(SCRIPT), '--edits-file', str(payload),
-                                '--sha256', '0' * 64], capture_output=True, text=True)
-        assert wrong.returncode != 0
-        assert target.read_text() == original
-        # The executable's target is fixed to the Hosted work tree, but its
-        # pure guarded-apply function allows an isolated real-file test.
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('apply_quality_edits_runtime', SCRIPT)
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        assert module.apply(payload, checksum, target) == 40
-        assert target.read_text() == '\\dn{1.5}\n' * 40
-        # Replaying the same edit payload must fail instead of double-applying.
-        with pytest.raises(ValueError, match='stale hash'):
-            module.apply(payload, checksum, target)
+def test_guarded_edits_real_script_with_large_file_and_bad_hash(tmp_path):
+    root = tmp_path
+    target = root / 'main.tex'
+    original = '1{,}5\n' * 40
+    target.write_text(original)
+    edits = _edits(40, original)
+    content = json.dumps(edits).encode()
+    payload = root / 'quality-edits.json'
+    payload.write_bytes(content)
+    checksum = hashlib.sha256(content).hexdigest()
+
+    # Exercise the actual Hosted runtime script with a local payload root.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('apply_quality_edits_runtime', SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    # Reject payloads outside the allowed root, including symlink escapes.
+    restricted = root / 'restricted'
+    restricted.mkdir()
+    link = restricted / 'outside.json'
+    link.symlink_to(payload)
+    with pytest.raises(ValueError, match='invalid payload file'):
+        module.apply(link, checksum, target, payload_root=restricted)
+
+    # A wrong digest must fail before changing the target.
+    with pytest.raises(ValueError, match='payload SHA-256 mismatch'):
+        module.apply(payload, '0' * 64, target, payload_root=root)
+    assert target.read_text() == original
+
+    assert module.apply(payload, checksum, target, payload_root=root) == 40
+    assert target.read_text() == '\\dn{1.5}\n' * 40
+    # Replaying the same edit payload must fail instead of double-applying.
+    with pytest.raises(ValueError, match='stale hash'):
+        module.apply(payload, checksum, target, payload_root=root)
 
 
 def test_diagnostics_never_log_command_payload_or_exception_message(tmp_path):

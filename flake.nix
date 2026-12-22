@@ -14,7 +14,6 @@
         config.allowUnfree = true;
         overlays = [
           nixos-config.overlays.unstable
-          nixos-config.overlays.pygame-avx2
         ];
       };
 

@@ -11,8 +11,11 @@ import json
 from pathlib import Path
 
 
-def apply(payload_file: Path, expected_digest: str, target: Path) -> int:
-    if not payload_file.is_file() or not payload_file.resolve().is_relative_to(Path('/mnt/data')):
+def apply(payload_file: Path, expected_digest: str, target: Path, *,
+          payload_root: Path = Path('/mnt/data')) -> int:
+    # Hosted CLI callers always use the default root; local tests can supply
+    # their own isolated directory without creating /mnt/data on the host.
+    if not payload_file.is_file() or not payload_file.resolve().is_relative_to(payload_root):
         raise ValueError('invalid payload file')
     payload = payload_file.read_bytes()
     if hashlib.sha256(payload).hexdigest() != expected_digest:
