@@ -34,6 +34,15 @@
       pythonDev = nixos-config.lib.mkPythonDevShell;
     in
     {
+      apps.${system}.smoke-test = nixos-config.lib.mkSmokeTest {
+        inherit pkgs;
+        command = [ "bash" "-ec" ''
+          : "''${OPENAI_API_KEY:?OpenAI secret was not loaded}"
+          python -m context_agent --help
+          env -u OPENAI_API_KEY python -m pytest -q
+        '' ];
+      };
+
       devShells.${system}.default = pythonDev {
         inherit pkgs;
         inputs = { inherit nixos-config nixpkgs; };
